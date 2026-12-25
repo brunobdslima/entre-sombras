@@ -164,9 +164,26 @@ function Profile({
           </div>
 
           {exclusiveBio && (
-            <p className="mt-3 rounded-xl border border-amber-500/35 bg-gradient-to-r from-neutral-950 via-neutral-900 to-neutral-950 px-4 py-2.5 text-xs font-semibold tracking-wide text-amber-200">
-              ⚫⚪ {exclusiveBio}
-            </p>
+            <div className="relative mt-3 overflow-hidden rounded-xl border border-amber-500/35 bg-gradient-to-r from-neutral-950 via-neutral-900 to-neutral-950 px-4 py-3">
+              {isDev && (
+                <>
+                  <img
+                    src="/corinthians-badge.png"
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -right-5 -bottom-7 w-32 -rotate-12 select-none object-contain opacity-25 brightness-75 contrast-125"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#09070a]/90 via-[#09070a]/60 to-[#09070a]/25"
+                  />
+                </>
+              )}
+
+              <p className="relative z-10 text-xs font-semibold tracking-wide text-amber-200">
+                ⚫⚪ {exclusiveBio}
+              </p>
+            </div>
           )}
 
           {account.loggedIn ? (
