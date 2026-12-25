@@ -30,6 +30,19 @@ const FACTION_ORDER: FactionId[] = [
 const ATTRACTION_WEIGHT_MULTIPLIER = 3.5
 const ALLOW_DUPLICATE_CHARACTER_IDS = new Set(['aldren-voss'])
 
+// Núcleo / prioridades por facção (Envenenadora nerissa-vhal fica livre)
+const IMPOSTOR_KILLER_PRIORITY_IDS = ['malachar-veyne']
+const CULT_CORE_PRIORITY_IDS = ['azrakh-malver']
+
+// Regras objetivas de dependência (só entram na trava quando falta base/mesa)
+const IMPOSTOR_NEEDS_KILLER_AND_TABLE = new Set(['lucien-draven'])
+const IMPOSTOR_NEEDS_MULTI_OR_TABLE = new Set(['vaelith-morcant'])
+const CULT_NEEDS_CORE_AND_SLOTS = new Set([
+  'soren-malakor',
+  'vespera-nox',
+])
+const INDEPENDENT_NEEDS_LONGER_TABLE = new Set(['thorne-blackveil'])
+
 function getFactionPool(): Record<FactionId, Character[]> {
   return {
     cidade: characters.filter((c) => c.faction === 'cidade'),
@@ -97,22 +110,99 @@ function pickWeightedCharacter(
   return chosen ?? null
 }
 
-function pickWeightedFromPool(
-  pool: Character[],
-  count: number,
-  attractedCharacterId: string | null,
-  usedGlobalIds: Set<string>,
-): Character[] {
+function pickFactionCharactersWithDependencies(params: {
+  faction: FactionId
+  pool: Character[]
+  count: number
+  totalPlayers: number
+  attractedCharacterId: string | null
+  usedGlobalIds: Set<string>
+}): Character[] {
+  const {
+    faction,
+    pool,
+    count,
+    totalPlayers,
+    attractedCharacterId,
+    usedGlobalIds,
+  } = params
   if (count <= 0 || pool.length === 0) return []
 
   const picked: Character[] = []
   const aldrenCharacter = getAldrenCharacter(pool)
 
-  for (let i = 0; i < count; i += 1) {
-    const unusedInPool = pool.filter(
-      (item) =>
-        ALLOW_DUPLICATE_CHARACTER_IDS.has(item.id) || !usedGlobalIds.has(item.id),
-    )
+  const takeSpecificIfAvailable = (ids: string[]) => {
+    for (const id of ids) {
+      if (picked.length >= count) break
+      if (usedGlobalIds.has(id)) continue
+      const match = pool.find((c) => c.id === id)
+      if (match) {
+        picked.push(match)
+        usedGlobalIds.add(match.id)
+      }
+    }
+  }
+
+  if (faction === 'impostores') {
+    takeSpecificIfAvailable(IMPOSTOR_KILLER_PRIORITY_IDS)
+  }
+
+  if (faction === 'seita') {
+    takeSpecificIfAvailable(CULT_CORE_PRIORITY_IDS)
+  }
+
+  for (let i = picked.length; i < count; i += 1) {
+    const hasImpostorKiller =
+      faction !== 'impostores' ||
+      picked.some((c) => IMPOSTOR_KILLER_PRIORITY_IDS.includes(c.id))
+    const hasCultCore =
+      faction !== 'seita' ||
+      picked.some((c) => CULT_CORE_PRIORITY_IDS.includes(c.id))
+
+    const unusedInPool = pool.filter((item) => {
+      if (
+        !ALLOW_DUPLICATE_CHARACTER_IDS.has(item.id) &&
+        usedGlobalIds.has(item.id)
+      ) {
+        return false
+      }
+
+      if (faction === 'impostores') {
+        if (
+          IMPOSTOR_NEEDS_KILLER_AND_TABLE.has(item.id) &&
+          (!hasImpostorKiller || totalPlayers < 6)
+        ) {
+          return false
+        }
+        if (
+          IMPOSTOR_NEEDS_MULTI_OR_TABLE.has(item.id) &&
+          count < 2 &&
+          totalPlayers < 6
+        ) {
+          return false
+        }
+      }
+
+      if (faction === 'seita') {
+        if (
+          CULT_NEEDS_CORE_AND_SLOTS.has(item.id) &&
+          (!hasCultCore || totalPlayers < 7 || count < 2)
+        ) {
+          return false
+        }
+      }
+
+      if (faction === 'independentes') {
+        if (
+          INDEPENDENT_NEEDS_LONGER_TABLE.has(item.id) &&
+          totalPlayers <= 5
+        ) {
+          return false
+        }
+      }
+
+      return true
+    })
 
     const candidates =
       unusedInPool.length > 0
@@ -178,6 +268,10 @@ function validateManualCounts(
     )
   }
 
+  if ((counts.seita ?? 0) > 0 && totalPlayers < 7) {
+    errors.push('Seita exige pelo menos 7 jogadores para não quebrar o fluxo.')
+  }
+
   if ((counts.seita ?? 0) > pools.seita.length) {
     errors.push(
       `Seita excede o elenco único disponível (${pools.seita.length}).`,
@@ -211,12 +305,14 @@ function buildAssignmentsFromCounts(
   const deck: Character[] = []
 
   for (const faction of FACTION_ORDER) {
-    const picked = pickWeightedFromPool(
-      pools[faction],
-      counts[faction] ?? 0,
+    const picked = pickFactionCharactersWithDependencies({
+      faction,
+      pool: pools[faction],
+      count: counts[faction] ?? 0,
+      totalPlayers: players.length,
       attractedCharacterId,
       usedGlobalIds,
-    )
+    })
     deck.push(...picked)
   }
 
@@ -262,7 +358,6 @@ function Distribution({
   const initializedPlayersKeyRef = useRef<string | null>(null)
   const prevAttractionIdRef = useRef<string | null>(activeAttractionId)
 
-  // Reseta apenas quando a lista/quantidade de jogadores muda de fato
   useEffect(() => {
     if (initializedPlayersKeyRef.current === playersKey) return
     initializedPlayersKeyRef.current = playersKey
@@ -280,7 +375,6 @@ function Distribution({
     )
   }, [playersKey, totalPlayers, players, factionPools, activeAttractionId])
 
-  // Re-sorteia quando a Lei da Atração muda, preservando manualCounts
   useEffect(() => {
     if (prevAttractionIdRef.current === activeAttractionId) return
     prevAttractionIdRef.current = activeAttractionId
