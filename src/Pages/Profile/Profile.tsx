@@ -48,7 +48,7 @@ function Profile({
   const adminBadge = isDev ? getLevelBadge(effectiveLevel, true, 'admin') : null
   const exclusiveProBadge = isDev
     ? {
-        label: 'PRO · EXCLUSIVO',
+        label: 'PRO',
         icon: '✦',
         className:
           'border-fuchsia-400/85 bg-gradient-to-r from-fuchsia-950/90 via-amber-950/80 to-rose-950/90 text-fuchsia-200 shadow-[0_0_18px_rgba(232,121,249,0.35)]',

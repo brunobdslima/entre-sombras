@@ -86,13 +86,15 @@ export function getLevelBadge(
   isDev = false,
   role: AccountRole = isDev ? 'creator' : 'player',
 ): RankBadgeInfo {
+  const exclusiveTone =
+    'border-fuchsia-400/85 bg-gradient-to-r from-fuchsia-950/90 via-amber-950/80 to-rose-950/90 text-fuchsia-200 shadow-[0_0_18px_rgba(232,121,249,0.35)]'
+
   if (role === 'admin') {
     return {
       label: 'ADM',
       tier: 'admin',
       icon: '🛡️',
-      className:
-        'border-red-400/80 bg-gradient-to-r from-red-950/85 via-rose-950/85 to-red-950/85 text-red-200 shadow-[0_0_15px_rgba(248,113,113,0.28)]',
+      className: exclusiveTone,
     }
   }
 
@@ -101,18 +103,16 @@ export function getLevelBadge(
       label: 'Creator · Dev',
       tier: 'criador',
       icon: '👑',
-      className:
-        'border-amber-400/80 bg-gradient-to-r from-amber-950/80 via-red-950/80 to-amber-950/80 text-amber-300 shadow-[0_0_15px_rgba(251,191,36,0.25)]',
+      className: exclusiveTone,
     }
   }
 
   if (isDev) {
     return {
-      label: 'PRO · EXCLUSIVO',
+      label: 'PRO',
       tier: 'pro',
       icon: '✦',
-      className:
-        'border-fuchsia-400/85 bg-gradient-to-r from-fuchsia-950/90 via-amber-950/80 to-rose-950/90 text-fuchsia-200 shadow-[0_0_18px_rgba(232,121,249,0.35)]',
+      className: exclusiveTone,
     }
   }
 
