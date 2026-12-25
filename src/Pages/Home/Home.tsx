@@ -3,6 +3,7 @@ import { characters } from '../../data/characters'
 interface HomeProps {
   onStartMatch: () => void
   onOpenCharacters: () => void
+  onOpenHowToPlay?: () => void
   onOpenProfile: () => void
   onOpenSettings: () => void
 }
@@ -10,6 +11,7 @@ interface HomeProps {
 function Home({
   onStartMatch,
   onOpenCharacters,
+  onOpenHowToPlay,
   onOpenProfile,
   onOpenSettings,
 }: HomeProps) {
@@ -116,6 +118,21 @@ function Home({
                   {characters.length}
                 </span>
               </button>
+
+              {onOpenHowToPlay && (
+                <button
+                  type="button"
+                  onClick={onOpenHowToPlay}
+                  className="group flex w-full max-w-sm items-center justify-between rounded-xl border border-red-950/45 bg-gradient-to-r from-[#141016]/85 to-[#0d0a0f]/85 px-5 py-3.5 text-left text-neutral-300 transition hover:border-red-800/70 hover:bg-[#181116]/90 hover:text-white"
+                >
+                  <span className="text-xs font-semibold uppercase tracking-[0.28em]">
+                    Como jogar
+                  </span>
+                  <span className="rounded-md border border-neutral-800 bg-[#09070a] px-2 py-0.5 text-[10px] font-bold uppercase tracking-widest text-red-400/90 group-hover:border-red-900/70 group-hover:text-red-300">
+                    Guia
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"

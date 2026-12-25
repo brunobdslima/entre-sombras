@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import Home from './Pages/Home/Home'
 import Characters from './Pages/Characters/Characters'
+import { HowToPlay } from './Pages/HowToPlay/HowToPlay'
 import GameSetup from './Pages/GameSetup/GameSetup'
 import Distribution, {
   type PlayerAssignment,
@@ -29,6 +30,7 @@ type GameMode = 'presencial' | 'online'
 type Page =
   | 'home'
   | 'characters'
+  | 'how-to-play'
   | 'modes'
   | 'private-room'
   | 'confirmation'
@@ -223,6 +225,10 @@ function App() {
     currentPage === 'reveal' || currentPage === 'match'
 
   const renderPage = () => {
+    if (currentPage === 'how-to-play') {
+      return <HowToPlay onBack={() => setCurrentPage('home')} />
+    }
+
     if (currentPage === 'profile') {
       return (
         <Profile
@@ -602,6 +608,7 @@ function App() {
       <Home
         onStartMatch={() => setCurrentPage('modes')}
         onOpenCharacters={() => setCurrentPage('characters')}
+        onOpenHowToPlay={() => setCurrentPage('how-to-play')}
         onOpenProfile={() => setCurrentPage('profile')}
         onOpenSettings={() => setCurrentPage('settings')}
       />
