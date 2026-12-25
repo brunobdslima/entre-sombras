@@ -10,6 +10,13 @@ import {
   generateVillagerMathChallenge,
   type VillagerMathChallenge,
 } from '../../utils/villagerMathChallenge'
+import {
+  clearSessionStore,
+  loadSessionStore,
+  recordMatchToSessionStore,
+  type SessionStore,
+  type VoteRecord,
+} from '../../utils/sessionStats'
 
 export type MatchPhase = 'noite' | 'dia' | 'votacao' | 'encerrada'
 
@@ -30,7 +37,7 @@ interface GamblerBet {
   nightResolved: boolean
 }
 
-interface MatchPlayerState {
+export interface MatchPlayerState {
   id: string
   player: string
   character: Character
@@ -178,7 +185,7 @@ function Match({
   onNewDistribution,
   onExitToHome,
 }: MatchProps) {
-  const [playersState, setPlayersState] = useState<MatchPlayerState[]>(() => {
+  function buildInitialPlayersState(): MatchPlayerState[] {
     const initialIds = assignments.map((item, idx) => `${idx}-${item.player}`)
     return assignments.map((item, index) => {
       const ownId = initialIds[index]
@@ -209,7 +216,11 @@ function Match({
         gamblerLastTargetId: '',
       }
     })
-  })
+  }
+
+  const [playersState, setPlayersState] = useState<MatchPlayerState[]>(() =>
+    buildInitialPlayersState(),
+  )
 
   const [round, setRound] = useState(1)
   const [phase, setPhase] = useState<MatchPhase>('noite')
@@ -270,6 +281,12 @@ function Match({
   const [selectedVoteTargetId, setSelectedVoteTargetId] = useState<string>('')
   const [voteTallies, setVoteTallies] = useState<Record<string, number>>({})
   const [voterIndex, setVoterIndex] = useState(0)
+  const [voteRecords, setVoteRecords] = useState<VoteRecord[]>([])
+  const [eliminatedByVoteIds, setEliminatedByVoteIds] = useState<string[]>([])
+  const [sessionStats, setSessionStats] = useState<SessionStore>(() =>
+    loadSessionStore(),
+  )
+  const [hasRecordedMatchEnd, setHasRecordedMatchEnd] = useState(false)
 
   const [notice, setNotice] = useState<string | null>(null)
   const [logsByRound, setLogsByRound] = useState<Record<number, string[]>>(
@@ -317,6 +334,60 @@ function Match({
     currentNightPlayer?.character.id,
     round,
   ])
+
+  useEffect(() => {
+    if (phase !== 'encerrada' || hasRecordedMatchEnd) return
+    const updated = recordMatchToSessionStore({
+      players: playersState,
+      roundReached: round,
+      winnerSummary,
+      voteRecords,
+      eliminatedByVoteIds,
+    })
+    setSessionStats(updated)
+    setHasRecordedMatchEnd(true)
+  }, [
+    phase,
+    hasRecordedMatchEnd,
+    playersState,
+    round,
+    winnerSummary,
+    voteRecords,
+    eliminatedByVoteIds,
+  ])
+
+  function handleQuickRematch() {
+    setPlayersState(buildInitialPlayersState())
+    setRound(1)
+    setPhase('noite')
+    setWinnerSummary(null)
+    setNightTurnIndex(0)
+    resetNightTurnInputs()
+    setNightActions({})
+    setActivePoisons([])
+    setActiveProphecies([])
+    setDousedTargetIds([])
+    setPyroRoundsWithoutKill(0)
+    setPyroDoubleDouseReady(false)
+    setCorruptedVoterIds([])
+    setSilencedPlayerIds([])
+    setActiveGamblerBets({})
+    setLastEliminatedByFaction(null)
+    setSheriffUsedIds({})
+    setMorningReport(null)
+    setSelectedVoteTargetId('')
+    setVoteTallies({})
+    setVoterIndex(0)
+    setVoteRecords([])
+    setEliminatedByVoteIds([])
+    setHasRecordedMatchEnd(false)
+    setNotice(null)
+    setLogsByRound({
+      1: [
+        'Revanche iniciada — Rodada 1 · Noite. Passe o dispositivo para o primeiro jogador.',
+      ],
+    })
+  }
 
   function appendLog(roundNum: number, message: string) {
     setLogsByRound((prev) => ({
@@ -1665,6 +1736,13 @@ function Match({
           [target.id]: (voteTallies[target.id] ?? 0) + 1,
         }
 
+    if (!isCorrupted) {
+      setVoteRecords((prev) => [
+        ...prev,
+        { voterId: currentVoter.id, targetId: target.id, round },
+      ])
+    }
+
     setVoteTallies(updatedTallies)
     setNotice(null)
     appendLog(round, `${currentVoter.player} registrou seu voto.`)
@@ -1718,6 +1796,7 @@ function Match({
       const nextPlayers = playersState.map((item) =>
         item.id === accused.id ? { ...item, alive: false } : item,
       )
+      setEliminatedByVoteIds((prev) => [...prev, accused.id])
       setPlayersState(nextPlayers)
       setPhase('encerrada')
       setWinnerSummary(
@@ -1746,6 +1825,8 @@ function Match({
     let nextPlayers: MatchPlayerState[] = playersState.map((item) =>
       item.id === accused.id ? { ...item, alive: false } : item,
     )
+
+    setEliminatedByVoteIds((prev) => [...prev, accused.id])
 
     Object.entries(activeGamblerBets).forEach(([gamblerId, bet]) => {
       if (
@@ -1855,6 +1936,18 @@ function Match({
     })
   }, [alivePlayers, currentNightPlayer])
 
+  const rankedStats = useMemo(
+    () =>
+      Object.values(sessionStats.players).sort((a, b) => {
+        if (b.wins !== a.wins) return b.wins - a.wins
+        if (b.survivedMatches !== a.survivedMatches) {
+          return b.survivedMatches - a.survivedMatches
+        }
+        return b.correctVotes - a.correctVotes
+      }),
+    [sessionStats.players],
+  )
+
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#09070a] px-5 py-10 text-[#e8dfd0] sm:px-8">
       <div
@@ -1934,6 +2027,56 @@ function Match({
             <p className="mt-3 text-sm leading-7 text-neutral-200">
               {winnerSummary ?? 'A partida chegou ao fim.'}
             </p>
+
+            <div className="mt-6 text-left">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-widest text-amber-400">
+                  Placar da noite ({sessionStats.matchesCount} partida(s))
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSessionStats(clearSessionStore())}
+                  className="rounded-lg border border-neutral-700 bg-[#09070a] px-2.5 py-1 text-[10px] font-bold uppercase text-neutral-400 transition hover:text-white"
+                >
+                  Zerar placar
+                </button>
+              </div>
+
+              <div className="mt-3 space-y-2">
+                {rankedStats.map((stat) => {
+                  const bluffRate =
+                    stat.shadowMatches > 0
+                      ? `${Math.round((stat.shadowWins / stat.shadowMatches) * 100)}%`
+                      : '—'
+                  return (
+                    <div
+                      key={stat.key}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-950/60 bg-[#09070a]/90 px-3.5 py-2.5 text-xs"
+                    >
+                      <span className="font-bold text-[#e8dfd0]">
+                        {stat.name}
+                      </span>
+                      <span className="text-neutral-300">
+                        Vitórias: <strong>{stat.wins}</strong> · Vivos:{' '}
+                        <strong>{stat.survivedMatches}</strong> · Mira:{' '}
+                        <strong>
+                          {stat.correctVotes}/{stat.votesCast}
+                        </strong>{' '}
+                        · Blefe Sombra: <strong>{bluffRate}</strong>
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleQuickRematch}
+                className="mt-5 w-full rounded-xl border border-emerald-700/80 bg-emerald-950/40 px-6 py-4 text-xs font-bold uppercase tracking-[0.2em] text-emerald-200 transition hover:border-emerald-500"
+              >
+                Revanche relâmpago (manter nomes)
+              </button>
+            </div>
           </section>
         )}
 
@@ -2290,7 +2433,11 @@ function Match({
                           value={prophecyRound}
                           onChange={(e) =>
                             setProphecyRound(
-                              Math.max(round, Number(e.target.value) || round),
+                              parseRoundInput(
+                                e.target.value,
+                                round,
+                                round + 12,
+                              ),
                             )
                           }
                           className="w-20 rounded-lg border border-neutral-700 bg-[#09070a] px-2 py-1 text-white"
@@ -2442,7 +2589,11 @@ function Match({
                           value={selectedPoisonRound}
                           onChange={(e) =>
                             setSelectedPoisonRound(
-                              Math.max(round, Number(e.target.value) || round),
+                              parseRoundInput(
+                                e.target.value,
+                                round,
+                                round + 10,
+                              ),
                             )
                           }
                           className="w-24 rounded-lg border border-neutral-700 bg-[#09070a] px-3 py-2 text-sm font-bold text-white outline-none focus:border-purple-500"
