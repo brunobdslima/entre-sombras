@@ -39,11 +39,11 @@ function formatAuthError(err: unknown): string {
       : anyErr?.message || String(err ?? 'Erro desconhecido.')
 
   if (code === '23505' || /duplicate key|unique constraint/i.test(message)) {
-    return 'Esse nome de usuário já está em uso por outro jogador.'
+    return 'Esse nome de utilizador já está em uso por outro jogador.'
   }
 
   if (/failed to fetch|networkerror|fetch/i.test(message)) {
-    return 'Não foi possível conectar ao servidor de login. Verifique sua internet ou as variáveis do Supabase na Vercel.'
+    return 'Não foi possível conectar ao servidor de login. Verifique a sua internet ou as variáveis do Supabase na Vercel.'
   }
 
   return message
@@ -59,25 +59,20 @@ export async function isUsernameAvailable(
 
   const clean = normalizeUsername(username)
   if (!clean) {
-    return { available: false, error: 'Informe um nome de usuário.' }
+    return { available: false, error: 'Informe um nome de utilizador.' }
   }
 
   try {
-    let query = supabase
-      .from('profiles')
-      .select('id')
-      .ilike('username', clean)
+    const { data, error } = await supabase.rpc('is_username_available', {
+      candidate_username: clean,
+      exclude_user_id: excludeUserId ?? null,
+    })
 
-    if (excludeUserId) {
-      query = query.neq('id', excludeUserId)
-    }
-
-    const { data, error } = await query.limit(1)
     if (error) {
       return { available: false, error: formatAuthError(error) }
     }
 
-    return { available: !data || data.length === 0 }
+    return { available: Boolean(data) }
   } catch (err) {
     return { available: false, error: formatAuthError(err) }
   }
@@ -92,22 +87,20 @@ export async function findProfileByUsername(
 
   const clean = normalizeUsername(username)
   if (!clean) {
-    return { profile: null, error: 'Informe o nome de usuário do jogador.' }
+    return { profile: null, error: 'Informe o nome de utilizador do jogador.' }
   }
 
   try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('id, username, email')
-      .ilike('username', clean)
-      .limit(1)
-      .maybeSingle()
+    const { data, error } = await supabase.rpc('lookup_profile_by_username', {
+      target_username: clean,
+    })
 
     if (error) {
       return { profile: null, error: formatAuthError(error) }
     }
 
-    if (!data) {
+    const row = Array.isArray(data) ? data[0] : data
+    if (!row) {
       return {
         profile: null,
         error: `Nenhum jogador encontrado com o nome "${clean}".`,
@@ -116,9 +109,9 @@ export async function findProfileByUsername(
 
     return {
       profile: {
-        id: data.id as string,
-        username: (data.username as string) || clean,
-        email: (data.email as string | null) ?? null,
+        id: row.id as string,
+        username: (row.username as string) || clean,
+        email: (row.email as string | null) ?? null,
       },
     }
   } catch (err) {
@@ -135,7 +128,7 @@ export async function signUpWithEmail(
     return {
       ok: false,
       error:
-        'Supabase não configurado. Verifique o arquivo .env e as variáveis na Vercel.',
+        'Supabase não configurado. Verifique o ficheiro .env e as variáveis na Vercel.',
     }
   }
 
@@ -171,7 +164,7 @@ export async function signUpWithEmail(
       return {
         ok: true,
         error:
-          'Cadastro enviado! Verifique seu e-mail para confirmar a conta antes de entrar.',
+          'Cadastro enviado! Verifique o seu e-mail para confirmar a conta antes de entrar.',
       }
     }
 
@@ -215,7 +208,7 @@ export async function signInWithEmail(
     return {
       ok: false,
       error:
-        'Supabase não configurado. Verifique o arquivo .env e as variáveis na Vercel.',
+        'Supabase não configurado. Verifique o ficheiro .env e as variáveis na Vercel.',
     }
   }
 
@@ -230,7 +223,7 @@ export async function signInWithEmail(
     if (error || !data.user) {
       return {
         ok: false,
-        error: error ? formatAuthError(error) : 'E-mail ou senha inválidos.',
+        error: error ? formatAuthError(error) : 'E-mail ou palavra-passe inválidos.',
       }
     }
 
@@ -272,7 +265,7 @@ export async function signOutAccount(): Promise<void> {
   try {
     await supabase.auth.signOut()
   } catch {
-    // Evita travar a exclusão/saída local se estiver offline
+    // Evita travar a saída/exclusão local se estiver offline
   }
 }
 
@@ -338,7 +331,7 @@ export async function sendFriendRequestByUsername(
     return { ok: false, error: 'Entre na sua conta para enviar pedidos.' }
   }
   if (!cleanTarget) {
-    return { ok: false, error: 'Informe o nome de usuário do jogador.' }
+    return { ok: false, error: 'Informe o nome de utilizador do jogador.' }
   }
 
   const lookup = await findProfileByUsername(cleanTarget)
@@ -358,10 +351,11 @@ export async function sendFriendRequestByUsername(
   }
 
   if (fromEmail === toEmail) {
-    return { ok: false, error: 'Você não pode enviar pedido para si mesmo.' }
+    return { ok: false, error: 'Não pode enviar pedido para si mesmo.' }
   }
 
-  const cleanSenderName = normalizeUsername(senderUsername) || fromEmail.split('@')[0]
+  const cleanSenderName =
+    normalizeUsername(senderUsername) || fromEmail.split('@')[0]
   const cleanReceiverName = lookup.profile.username
 
   try {
@@ -379,7 +373,7 @@ export async function sendFriendRequestByUsername(
 
     if (existing) {
       if (existing.status === 'accepted') {
-        return { ok: false, error: `Vocês já são amigos (${cleanReceiverName}).` }
+        return { ok: false, error: `Já são amigos (${cleanReceiverName}).` }
       }
       if (existing.status === 'pending') {
         return {
