@@ -1,6 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import AccountAuthCard from '../../components/AccountAuthCard'
-import { signOutAccount } from '../../services/authService'
+import {
+  type FriendshipRecord,
+  listFriendshipsForEmail,
+  removeFriendship,
+  respondFriendRequest,
+  sendFriendRequest,
+  signOutAccount,
+  subscribeFriendshipsRealtime,
+} from '../../services/authService'
 
 export interface UserAccountState {
   loggedIn: boolean
@@ -35,6 +43,10 @@ function Settings({
 
   const [newFriendInput, setNewFriendInput] = useState('')
   const [friendFeedback, setFriendFeedback] = useState<string | null>(null)
+  const [friendLoading, setFriendLoading] = useState(false)
+
+  const [friendships, setFriendships] = useState<FriendshipRecord[]>([])
+  const [dismissedDeclinedIds, setDismissedDeclinedIds] = useState<string[]>([])
 
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
     Boolean(document.fullscreenElement),
@@ -42,6 +54,9 @@ function Settings({
   const [fullscreenNote, setFullscreenNote] = useState<string | null>(null)
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+
+  const myEmail = account.contactLabel.trim().toLowerCase()
+  const canUseCloudFriends = account.loggedIn && Boolean(myEmail)
 
   useEffect(() => {
     setUsernameInput(account.username)
@@ -54,6 +69,82 @@ function Settings({
     document.addEventListener('fullscreenchange', handleFsChange)
     return () => document.removeEventListener('fullscreenchange', handleFsChange)
   }, [])
+
+  useEffect(() => {
+    if (!canUseCloudFriends) {
+      setFriendships([])
+      return
+    }
+
+    let active = true
+
+    const refresh = async () => {
+      const rows = await listFriendshipsForEmail(myEmail)
+      if (active) setFriendships(rows)
+    }
+
+    void refresh()
+    const unsubscribe = subscribeFriendshipsRealtime(myEmail, () => {
+      void refresh()
+    })
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [canUseCloudFriends, myEmail])
+
+  const acceptedFriendships = useMemo(
+    () => friendships.filter((f) => f.status === 'accepted'),
+    [friendships],
+  )
+
+  const incomingRequests = useMemo(
+    () =>
+      friendships.filter(
+        (f) =>
+          f.status === 'pending' && f.receiver_email.toLowerCase() === myEmail,
+      ),
+    [friendships, myEmail],
+  )
+
+  const outgoingRequests = useMemo(
+    () =>
+      friendships.filter(
+        (f) =>
+          f.status === 'pending' && f.sender_email.toLowerCase() === myEmail,
+      ),
+    [friendships, myEmail],
+  )
+
+  const declinedAlerts = useMemo(
+    () =>
+      friendships.filter(
+        (f) =>
+          f.status === 'declined' &&
+          f.sender_email.toLowerCase() === myEmail &&
+          !dismissedDeclinedIds.includes(f.id),
+      ),
+    [friendships, myEmail, dismissedDeclinedIds],
+  )
+
+  useEffect(() => {
+    if (!canUseCloudFriends) return
+
+    const names = acceptedFriendships.map((f) =>
+      f.sender_email.toLowerCase() === myEmail
+        ? f.receiver_username
+        : f.sender_username,
+    )
+
+    const same =
+      names.length === account.friends.length &&
+      names.every((n, i) => n === account.friends[i])
+
+    if (!same) {
+      onUpdateAccount({ ...account, friends: names })
+    }
+  }, [acceptedFriendships, account, canUseCloudFriends, myEmail, onUpdateAccount])
 
   function handleSaveUsername(e: React.FormEvent) {
     e.preventDefault()
@@ -109,35 +200,81 @@ function Settings({
     }
   }
 
-  function handleAddFriend(e: React.FormEvent) {
+  async function handleAddFriend(e: React.FormEvent) {
     e.preventDefault()
     setFriendFeedback(null)
 
     const candidate = newFriendInput.trim()
     if (!candidate) return
 
-    if (candidate.toLowerCase() === account.username.toLowerCase()) {
-      setFriendFeedback('Você não pode adicionar a si mesmo como amigo.')
+    if (!canUseCloudFriends) {
+      if (candidate.toLowerCase() === account.username.toLowerCase()) {
+        setFriendFeedback('Você não pode adicionar a si mesmo como amigo.')
+        return
+      }
+
+      const alreadyFriend = account.friends.some(
+        (f) => f.toLowerCase() === candidate.toLowerCase(),
+      )
+      if (alreadyFriend) {
+        setFriendFeedback(`${candidate} já está na sua lista de amizades.`)
+        return
+      }
+
+      onUpdateAccount({
+        ...account,
+        friends: [...account.friends, candidate],
+      })
+      setNewFriendInput('')
+      setFriendFeedback(`${candidate} foi adicionado localmente.`)
       return
     }
 
-    const alreadyFriend = account.friends.some(
-      (f) => f.toLowerCase() === candidate.toLowerCase(),
-    )
-    if (alreadyFriend) {
-      setFriendFeedback(`${candidate} já está na sua lista de amizades.`)
+    setFriendLoading(true)
+    const res = await sendFriendRequest(myEmail, account.username, candidate)
+    setFriendLoading(false)
+
+    if (!res.ok) {
+      setFriendFeedback(res.error || 'Não foi possível enviar o pedido.')
       return
     }
 
-    onUpdateAccount({
-      ...account,
-      friends: [...account.friends, candidate],
-    })
     setNewFriendInput('')
-    setFriendFeedback(`${candidate} foi adicionado à sua lista de amizades.`)
+    setFriendFeedback(`Pedido de amizade enviado para ${candidate.toLowerCase()}.`)
+    setFriendships(await listFriendshipsForEmail(myEmail))
   }
 
-  function handleRemoveFriend(friendName: string) {
+  async function handleDecision(id: string, decision: 'accepted' | 'declined') {
+    setFriendLoading(true)
+    const res = await respondFriendRequest(id, decision)
+    setFriendLoading(false)
+
+    if (!res.ok) {
+      setFriendFeedback(res.error || 'Erro ao responder pedido.')
+      return
+    }
+
+    setFriendFeedback(
+      decision === 'accepted' ? 'Amizade aceita!' : 'Pedido recusado.',
+    )
+    setFriendships(await listFriendshipsForEmail(myEmail))
+  }
+
+  async function handleRemoveCloudFriendship(id: string, label: string) {
+    setFriendLoading(true)
+    const res = await removeFriendship(id)
+    setFriendLoading(false)
+
+    if (!res.ok) {
+      setFriendFeedback(res.error || 'Erro ao remover amizade.')
+      return
+    }
+
+    setFriendFeedback(`${label} removido.`)
+    setFriendships(await listFriendshipsForEmail(myEmail))
+  }
+
+  function handleRemoveLocalFriend(friendName: string) {
     onUpdateAccount({
       ...account,
       friends: account.friends.filter((f) => f !== friendName),
@@ -150,6 +287,10 @@ function Settings({
     await signOutAccount()
     onDeleteAccount()
   }
+
+  const friendCount = canUseCloudFriends
+    ? acceptedFriendships.length
+    : account.friends.length
 
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#09070a] px-5 py-10 text-[#e8dfd0] sm:px-8">
@@ -185,10 +326,7 @@ function Settings({
         </header>
 
         {/* CRIAR CONTA / ENTRAR REAL VIA SUPABASE */}
-        <AccountAuthCard
-          account={account}
-          onUpdateAccount={onUpdateAccount}
-        />
+        <AccountAuthCard account={account} onUpdateAccount={onUpdateAccount} />
 
         {/* NOME DE USUÁRIO ÚNICO */}
         <section className="mt-5 rounded-2xl border border-red-950/60 bg-gradient-to-b from-[#161018]/92 to-[#0d0a0f]/95 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
@@ -263,26 +401,37 @@ function Settings({
               Lista de amizades
             </h2>
             <span className="text-xs text-neutral-400">
-              {account.friends.length} amigo(s)
+              {friendCount} amigo(s)
             </span>
           </div>
+
+          <p className="mt-1 text-xs text-neutral-400">
+            {canUseCloudFriends
+              ? 'Envie pedidos pelo e-mail da conta. Pedidos aceitos ou recusados sincronizam em tempo real.'
+              : 'Entre na sua conta para enviar e receber pedidos de amizade na nuvem.'}
+          </p>
 
           <form
             onSubmit={handleAddFriend}
             className="mt-4 flex flex-col gap-2 sm:flex-row"
           >
             <input
-              type="text"
+              type={canUseCloudFriends ? 'email' : 'text'}
               value={newFriendInput}
               onChange={(e) => setNewFriendInput(e.target.value)}
-              placeholder="Nome de usuário do amigo"
+              placeholder={
+                canUseCloudFriends
+                  ? 'E-mail do amigo (ex.: brunobdslima@gmail.com)'
+                  : 'Nome de usuário do amigo'
+              }
               className="flex-1 rounded-xl border border-neutral-700 bg-[#09070a] px-3.5 py-2.5 text-sm text-white outline-none focus:border-red-600"
             />
             <button
               type="submit"
-              className="rounded-xl border border-red-700/85 bg-gradient-to-r from-red-950 via-red-900/90 to-red-950 px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition hover:border-red-500 hover:brightness-110"
+              disabled={friendLoading}
+              className="rounded-xl border border-red-700/85 bg-gradient-to-r from-red-950 via-red-900/90 to-red-950 px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition hover:border-red-500 hover:brightness-110 disabled:opacity-50"
             >
-              Adicionar
+              {canUseCloudFriends ? 'Enviar pedido' : 'Adicionar'}
             </button>
           </form>
 
@@ -290,8 +439,156 @@ function Settings({
             <p className="mt-2.5 text-xs text-neutral-300">{friendFeedback}</p>
           )}
 
+          {/* AVISOS DE RECUSA */}
+          {canUseCloudFriends && declinedAlerts.length > 0 && (
+            <div className="mt-4 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
+                Avisos de recusa
+              </p>
+              {declinedAlerts.map((alert) => (
+                <div
+                  key={alert.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-amber-700/60 bg-amber-950/25 px-4 py-3"
+                >
+                  <span className="text-xs text-amber-200">
+                    <strong>{alert.receiver_email}</strong> recusou seu pedido de
+                    amizade.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDismissedDeclinedIds((prev) => [...prev, alert.id])
+                    }
+                    className="rounded-lg border border-amber-700/70 px-2.5 py-1 text-[11px] font-bold uppercase text-amber-200 hover:bg-amber-900/40"
+                  >
+                    Dispensar
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* PEDIDOS RECEBIDOS */}
+          {canUseCloudFriends && incomingRequests.length > 0 && (
+            <div className="mt-4 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-red-400">
+                Pedidos recebidos ({incomingRequests.length})
+              </p>
+              {incomingRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-800/60 bg-[#09070a] px-4 py-3"
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-[#e8dfd0]">
+                      {req.sender_username}
+                    </p>
+                    <p className="text-xs text-neutral-400">
+                      {req.sender_email}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={friendLoading}
+                      onClick={() => void handleDecision(req.id, 'accepted')}
+                      className="rounded-lg border border-emerald-700 bg-emerald-950/70 px-3 py-1.5 text-xs font-bold uppercase text-emerald-200 hover:bg-emerald-900"
+                    >
+                      Aceitar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={friendLoading}
+                      onClick={() => void handleDecision(req.id, 'declined')}
+                      className="rounded-lg border border-red-800 bg-red-950/60 px-3 py-1.5 text-xs font-bold uppercase text-red-200 hover:bg-red-900"
+                    >
+                      Recusar
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* PEDIDOS ENVIADOS */}
+          {canUseCloudFriends && outgoingRequests.length > 0 && (
+            <div className="mt-4 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+                Pedidos enviados ({outgoingRequests.length})
+              </p>
+              {outgoingRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-neutral-800 bg-[#09070a] px-4 py-3"
+                >
+                  <div>
+                    <p className="text-sm font-medium text-neutral-200">
+                      {req.receiver_email}
+                    </p>
+                    <p className="text-[11px] text-amber-400/90">
+                      Aguardando resposta
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={friendLoading}
+                    onClick={() =>
+                      void handleRemoveCloudFriendship(req.id, req.receiver_email)
+                    }
+                    className="rounded-lg border border-neutral-800 px-3 py-1.5 text-xs font-bold uppercase text-neutral-400 hover:border-red-700 hover:text-red-300"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* AMIGOS ACEITOS */}
           <div className="mt-4 space-y-2">
-            {account.friends.length === 0 ? (
+            {canUseCloudFriends ? (
+              acceptedFriendships.length === 0 ? (
+                <p className="rounded-xl border border-red-950/45 bg-[#09070a] p-3.5 text-xs text-neutral-500">
+                  Nenhum amigo adicionado ainda.
+                </p>
+              ) : (
+                acceptedFriendships.map((item) => {
+                  const isSender = item.sender_email.toLowerCase() === myEmail
+                  const displayName = isSender
+                    ? item.receiver_username
+                    : item.sender_username
+                  const displayEmail = isSender
+                    ? item.receiver_email
+                    : item.sender_email
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-red-950/45 bg-[#09070a] px-4 py-3"
+                    >
+                      <div>
+                        <p className="text-sm font-semibold text-[#e8dfd0]">
+                          {displayName}
+                        </p>
+                        <p className="text-xs text-neutral-500">
+                          {displayEmail}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={friendLoading}
+                        onClick={() =>
+                          void handleRemoveCloudFriendship(item.id, displayName)
+                        }
+                        className="rounded-xl border border-neutral-800 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-red-400 transition hover:border-red-700 hover:text-red-300"
+                      >
+                        Remover
+                      </button>
+                    </div>
+                  )
+                })
+              )
+            ) : account.friends.length === 0 ? (
               <p className="rounded-xl border border-red-950/45 bg-[#09070a] p-3.5 text-xs text-neutral-500">
                 Nenhum amigo adicionado ainda.
               </p>
@@ -306,7 +603,7 @@ function Settings({
                   </span>
                   <button
                     type="button"
-                    onClick={() => handleRemoveFriend(friend)}
+                    onClick={() => handleRemoveLocalFriend(friend)}
                     className="rounded-xl border border-neutral-800 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-red-400 transition hover:border-red-700 hover:text-red-300"
                   >
                     Remover

@@ -7,6 +7,19 @@ export interface AuthResult {
   account?: Partial<UserAccountState>
 }
 
+export type FriendshipStatus = 'pending' | 'accepted' | 'declined'
+
+export interface FriendshipRecord {
+  id: string
+  sender_email: string
+  sender_username: string
+  receiver_email: string
+  receiver_username: string
+  status: FriendshipStatus
+  created_at: string
+  updated_at: string
+}
+
 function formatAuthError(err: unknown): string {
   const message =
     err instanceof Error ? err.message : String(err ?? 'Erro desconhecido.')
@@ -26,7 +39,8 @@ export async function signUpWithEmail(
   if (!isSupabaseConfigured || !supabase) {
     return {
       ok: false,
-      error: 'Supabase não configurado. Verifique o arquivo .env e as variáveis na Vercel.',
+      error:
+        'Supabase não configurado. Verifique o arquivo .env e as variáveis na Vercel.',
     }
   }
 
@@ -89,7 +103,8 @@ export async function signInWithEmail(
   if (!isSupabaseConfigured || !supabase) {
     return {
       ok: false,
-      error: 'Supabase não configurado. Verifique o arquivo .env e as variáveis na Vercel.',
+      error:
+        'Supabase não configurado. Verifique o arquivo .env e as variáveis na Vercel.',
     }
   }
 
@@ -167,5 +182,182 @@ export async function syncProfileProgress(
     )
   } catch {
     // Sincronização silenciosa para não quebrar o app
+  }
+}
+
+export async function sendFriendRequest(
+  senderEmail: string,
+  senderUsername: string,
+  receiverEmail: string,
+  receiverUsername?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, error: 'Supabase não configurado.' }
+  }
+
+  const fromEmail = senderEmail.trim().toLowerCase()
+  const toEmail = receiverEmail.trim().toLowerCase()
+
+  if (!fromEmail || !toEmail) {
+    return { ok: false, error: 'Informe o e-mail do jogador.' }
+  }
+
+  if (fromEmail === toEmail) {
+    return { ok: false, error: 'Você não pode enviar pedido para si mesmo.' }
+  }
+
+  try {
+    const { data: existing, error: lookupError } = await supabase
+      .from('friendships')
+      .select('id, status')
+      .or(
+        `and(sender_email.eq.${fromEmail},receiver_email.eq.${toEmail}),and(sender_email.eq.${toEmail},receiver_email.eq.${fromEmail})`,
+      )
+      .maybeSingle()
+
+    if (lookupError) {
+      return { ok: false, error: formatAuthError(lookupError) }
+    }
+
+    if (existing) {
+      if (existing.status === 'accepted') {
+        return { ok: false, error: 'Vocês já são amigos.' }
+      }
+      if (existing.status === 'pending') {
+        return { ok: false, error: 'Já existe um pedido pendente entre vocês.' }
+      }
+
+      const { error: reopenError } = await supabase
+        .from('friendships')
+        .update({
+          sender_email: fromEmail,
+          sender_username: senderUsername.trim() || fromEmail.split('@')[0],
+          receiver_email: toEmail,
+          receiver_username: (receiverUsername || toEmail.split('@')[0]).trim(),
+          status: 'pending',
+        })
+        .eq('id', existing.id)
+
+      if (reopenError) {
+        return { ok: false, error: formatAuthError(reopenError) }
+      }
+
+      return { ok: true }
+    }
+
+    const { error } = await supabase.from('friendships').insert({
+      sender_email: fromEmail,
+      sender_username: senderUsername.trim() || fromEmail.split('@')[0],
+      receiver_email: toEmail,
+      receiver_username: (receiverUsername || toEmail.split('@')[0]).trim(),
+      status: 'pending',
+    })
+
+    if (error) {
+      return { ok: false, error: formatAuthError(error) }
+    }
+
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: formatAuthError(err) }
+  }
+}
+
+export async function listFriendshipsForEmail(
+  email: string,
+): Promise<FriendshipRecord[]> {
+  if (!isSupabaseConfigured || !supabase) return []
+  const clean = email.trim().toLowerCase()
+  if (!clean) return []
+
+  try {
+    const { data, error } = await supabase
+      .from('friendships')
+      .select('*')
+      .or(`sender_email.eq.${clean},receiver_email.eq.${clean}`)
+      .order('updated_at', { ascending: false })
+
+    if (error || !data) return []
+    return data as FriendshipRecord[]
+  } catch {
+    return []
+  }
+}
+
+export async function respondFriendRequest(
+  friendshipId: string,
+  decision: 'accepted' | 'declined',
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, error: 'Supabase não configurado.' }
+  }
+
+  try {
+    const { error } = await supabase
+      .from('friendships')
+      .update({ status: decision })
+      .eq('id', friendshipId)
+
+    if (error) {
+      return { ok: false, error: formatAuthError(error) }
+    }
+
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: formatAuthError(err) }
+  }
+}
+
+export async function removeFriendship(
+  friendshipId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, error: 'Supabase não configurado.' }
+  }
+
+  try {
+    const { error } = await supabase
+      .from('friendships')
+      .delete()
+      .eq('id', friendshipId)
+
+    if (error) {
+      return { ok: false, error: formatAuthError(error) }
+    }
+
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: formatAuthError(err) }
+  }
+}
+
+export function subscribeFriendshipsRealtime(
+  email: string,
+  onChange: () => void,
+): () => void {
+  if (!isSupabaseConfigured || !supabase) return () => {}
+  const clean = email.trim().toLowerCase()
+  if (!clean) return () => {}
+
+  const channel = supabase
+    .channel(`friendships-${clean}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'friendships' },
+      (payload) => {
+        const row = (payload.new || payload.old) as
+          | Partial<FriendshipRecord>
+          | undefined
+        const sender = row?.sender_email?.toLowerCase()
+        const receiver = row?.receiver_email?.toLowerCase()
+        if (sender === clean || receiver === clean) {
+          onChange()
+        }
+      },
+    )
+    .subscribe()
+
+  return () => {
+    void supabase?.removeChannel(channel)
   }
 }
