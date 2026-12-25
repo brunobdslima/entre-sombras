@@ -4,6 +4,7 @@ import type { UserAccountState } from '../Settings/Settings'
 import {
   DEVELOPER_LEVEL,
   MAX_PLAYER_LEVEL,
+  getAccountRole,
   getLevelBadge,
   getXpRequiredForNextLevel,
   isDeveloperAccount,
@@ -36,11 +37,12 @@ function Profile({
   onBack,
 }: ProfileProps) {
   const isDev = isDeveloperAccount(account)
+  const accountRole = getAccountRole(account)
   const effectiveLevel = isDev ? DEVELOPER_LEVEL : account.level
   const isMaxLevel = effectiveLevel >= MAX_PLAYER_LEVEL
 
   const rankBadge = getLevelBadge(effectiveLevel, false)
-  const devBadge = isDev ? getLevelBadge(effectiveLevel, true) : null
+  const devBadge = isDev ? getLevelBadge(effectiveLevel, true, accountRole ) : null
 
   const xpNeededForNext = getXpRequiredForNextLevel(effectiveLevel)
   const xpProgressPercent = isMaxLevel

@@ -3,20 +3,31 @@ import type { UserAccountState } from '../Pages/Settings/Settings'
 export const MAX_PLAYER_LEVEL = 50
 export const DEVELOPER_LEVEL = 51 // Exibido como MAX +1
 export const DEVELOPER_EMAIL = 'brunobdslima@gmail.com'
+export const ADMIN_EMAIL = '11gamerconta1@gmail.com'
+
+export type AccountRole = 'creator' | 'admin' | 'player'
 
 export interface RankBadgeInfo {
   label: string
-  tier: 'bronze' | 'prata' | 'ouro' | 'diamante' | 'pro' | 'criador'
+  tier: 'bronze' | 'prata' | 'ouro' | 'diamante' | 'pro' | 'criador' | 'admin'
   className: string
   icon: string
+}
+
+export function getAccountRole(
+  account: Pick<UserAccountState, 'contactLabel' | 'username'>,
+): AccountRole {
+  const email = account.contactLabel.trim().toLowerCase()
+  if (email === DEVELOPER_EMAIL.toLowerCase()) return 'creator'
+  if (email === ADMIN_EMAIL.toLowerCase()) return 'admin'
+  return 'player'
 }
 
 export function isDeveloperAccount(
   account: Pick<UserAccountState, 'contactLabel' | 'username'>,
 ): boolean {
-  return (
-    account.contactLabel.trim().toLowerCase() === DEVELOPER_EMAIL.toLowerCase()
-  )
+  const role = getAccountRole(account)
+  return role === 'creator' || role === 'admin'
 }
 
 /**
@@ -63,13 +74,24 @@ export function applyXpGain(
 }
 
 /**
- * Retorna a medalha correspondente ao nível do jogador.
+ * Retorna a medalha correspondente ao nível ou cargo da conta.
  */
 export function getLevelBadge(
   level: number,
   isDev = false,
+  role: AccountRole = isDev ? 'creator' : 'player',
 ): RankBadgeInfo {
-  if (isDev) {
+  if (role === 'admin') {
+    return {
+      label: 'ADM',
+      tier: 'admin',
+      icon: '🛡️',
+      className:
+        'border-red-400/80 bg-gradient-to-r from-red-950/85 via-rose-950/85 to-red-950/85 text-red-200 shadow-[0_0_15px_rgba(248,113,113,0.28)]',
+    }
+  }
+
+  if (isDev || role === 'creator') {
     return {
       label: 'Creator · Dev',
       tier: 'criador',
@@ -94,8 +116,7 @@ export function getLevelBadge(
       label: 'Diamante',
       tier: 'diamante',
       icon: '💎',
-      className:
-        'border-cyan-400/70 bg-cyan-950/50 text-cyan-300',
+      className: 'border-cyan-400/70 bg-cyan-950/50 text-cyan-300',
     }
   }
 
@@ -104,8 +125,7 @@ export function getLevelBadge(
       label: 'Ouro',
       tier: 'ouro',
       icon: '🥇',
-      className:
-        'border-yellow-500/70 bg-yellow-950/40 text-yellow-300',
+      className: 'border-yellow-500/70 bg-yellow-950/40 text-yellow-300',
     }
   }
 
@@ -114,8 +134,7 @@ export function getLevelBadge(
       label: 'Prata',
       tier: 'prata',
       icon: '🥈',
-      className:
-        'border-slate-400/70 bg-slate-900/70 text-slate-200',
+      className: 'border-slate-400/70 bg-slate-900/70 text-slate-200',
     }
   }
 
@@ -123,7 +142,6 @@ export function getLevelBadge(
     label: 'Bronze',
     tier: 'bronze',
     icon: '🥉',
-    className:
-      'border-amber-700/70 bg-amber-950/40 text-amber-400',
+    className: 'border-amber-700/70 bg-amber-950/40 text-amber-400',
   }
 }
