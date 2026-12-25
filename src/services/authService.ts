@@ -7,6 +7,12 @@ export interface AuthResult {
   account?: Partial<UserAccountState>
 }
 
+export interface ProfileLookupResult {
+  id: string
+  username: string
+  email: string | null
+}
+
 export type FriendshipStatus = 'pending' | 'accepted' | 'declined'
 
 export interface FriendshipRecord {
@@ -20,15 +26,104 @@ export interface FriendshipRecord {
   updated_at: string
 }
 
+function normalizeUsername(value: string): string {
+  return value.trim().replace(/^@+/, '')
+}
+
 function formatAuthError(err: unknown): string {
+  const anyErr = err as { code?: string; message?: string } | null
+  const code = anyErr?.code ?? ''
   const message =
-    err instanceof Error ? err.message : String(err ?? 'Erro desconhecido.')
+    err instanceof Error
+      ? err.message
+      : anyErr?.message || String(err ?? 'Erro desconhecido.')
+
+  if (code === '23505' || /duplicate key|unique constraint/i.test(message)) {
+    return 'Esse nome de usuário já está em uso por outro jogador.'
+  }
 
   if (/failed to fetch|networkerror|fetch/i.test(message)) {
     return 'Não foi possível conectar ao servidor de login. Verifique sua internet ou as variáveis do Supabase na Vercel.'
   }
 
   return message
+}
+
+export async function isUsernameAvailable(
+  username: string,
+  excludeUserId?: string,
+): Promise<{ available: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { available: true }
+  }
+
+  const clean = normalizeUsername(username)
+  if (!clean) {
+    return { available: false, error: 'Informe um nome de usuário.' }
+  }
+
+  try {
+    let query = supabase
+      .from('profiles')
+      .select('id')
+      .ilike('username', clean)
+
+    if (excludeUserId) {
+      query = query.neq('id', excludeUserId)
+    }
+
+    const { data, error } = await query.limit(1)
+    if (error) {
+      return { available: false, error: formatAuthError(error) }
+    }
+
+    return { available: !data || data.length === 0 }
+  } catch (err) {
+    return { available: false, error: formatAuthError(err) }
+  }
+}
+
+export async function findProfileByUsername(
+  username: string,
+): Promise<{ profile: ProfileLookupResult | null; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { profile: null, error: 'Supabase não configurado.' }
+  }
+
+  const clean = normalizeUsername(username)
+  if (!clean) {
+    return { profile: null, error: 'Informe o nome de usuário do jogador.' }
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, username, email')
+      .ilike('username', clean)
+      .limit(1)
+      .maybeSingle()
+
+    if (error) {
+      return { profile: null, error: formatAuthError(error) }
+    }
+
+    if (!data) {
+      return {
+        profile: null,
+        error: `Nenhum jogador encontrado com o nome "${clean}".`,
+      }
+    }
+
+    return {
+      profile: {
+        id: data.id as string,
+        username: (data.username as string) || clean,
+        email: (data.email as string | null) ?? null,
+      },
+    }
+  } catch (err) {
+    return { profile: null, error: formatAuthError(err) }
+  }
 }
 
 export async function signUpWithEmail(
@@ -45,7 +140,18 @@ export async function signUpWithEmail(
   }
 
   const cleanEmail = email.trim().toLowerCase()
-  const cleanUsername = username.trim()
+  const cleanUsername = normalizeUsername(username)
+
+  const check = await isUsernameAvailable(cleanUsername)
+  if (check.error) {
+    return { ok: false, error: check.error }
+  }
+  if (!check.available) {
+    return {
+      ok: false,
+      error: `O nome "${cleanUsername}" já está em uso por outro jogador.`,
+    }
+  }
 
   try {
     const { data, error } = await supabase.auth.signUp({
@@ -69,9 +175,10 @@ export async function signUpWithEmail(
       }
     }
 
-    await supabase.from('profiles').upsert(
+    const { error: profileError } = await supabase.from('profiles').upsert(
       {
         id: user.id,
+        email: cleanEmail,
         username: cleanUsername,
         level: 1,
         xp: 0,
@@ -79,6 +186,10 @@ export async function signUpWithEmail(
       },
       { onConflict: 'id' },
     )
+
+    if (profileError) {
+      return { ok: false, error: formatAuthError(profileError) }
+    }
 
     return {
       ok: true,
@@ -125,9 +236,16 @@ export async function signInWithEmail(
 
     const { data: profile } = await supabase
       .from('profiles')
-      .select('username, level, xp')
+      .select('username, level, xp, email')
       .eq('id', data.user.id)
       .maybeSingle()
+
+    if (!profile?.email) {
+      await supabase
+        .from('profiles')
+        .update({ email: cleanEmail, updated_at: new Date().toISOString() })
+        .eq('id', data.user.id)
+    }
 
     const fallbackUsername =
       (data.user.user_metadata?.username as string | undefined)?.trim() ||
@@ -162,49 +280,89 @@ export async function syncProfileProgress(
   username: string,
   level: number,
   xp: number,
-): Promise<void> {
-  if (!supabase) return
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: true }
 
   try {
     const { data } = await supabase.auth.getUser()
     const user = data.user
-    if (!user) return
+    if (!user) return { ok: true }
 
-    await supabase.from('profiles').upsert(
+    const cleanUsername = normalizeUsername(username) || 'Jogador'
+    const availability = await isUsernameAvailable(cleanUsername, user.id)
+    if (availability.error) {
+      return { ok: false, error: availability.error }
+    }
+    if (!availability.available) {
+      return {
+        ok: false,
+        error: `O nome "${cleanUsername}" já está em uso por outro jogador.`,
+      }
+    }
+
+    const { error } = await supabase.from('profiles').upsert(
       {
         id: user.id,
-        username: username.trim() || 'Jogador',
+        email: (user.email || '').toLowerCase() || null,
+        username: cleanUsername,
         level,
         xp,
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'id' },
     )
-  } catch {
-    // Sincronização silenciosa para não quebrar o app
+
+    if (error) {
+      return { ok: false, error: formatAuthError(error) }
+    }
+
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: formatAuthError(err) }
   }
 }
 
-export async function sendFriendRequest(
+export async function sendFriendRequestByUsername(
   senderEmail: string,
   senderUsername: string,
-  receiverEmail: string,
-  receiverUsername?: string,
-): Promise<{ ok: boolean; error?: string }> {
+  targetUsername: string,
+): Promise<{ ok: boolean; error?: string; targetUsername?: string }> {
   if (!isSupabaseConfigured || !supabase) {
     return { ok: false, error: 'Supabase não configurado.' }
   }
 
   const fromEmail = senderEmail.trim().toLowerCase()
-  const toEmail = receiverEmail.trim().toLowerCase()
+  const cleanTarget = normalizeUsername(targetUsername)
 
-  if (!fromEmail || !toEmail) {
-    return { ok: false, error: 'Informe o e-mail do jogador.' }
+  if (!fromEmail) {
+    return { ok: false, error: 'Entre na sua conta para enviar pedidos.' }
+  }
+  if (!cleanTarget) {
+    return { ok: false, error: 'Informe o nome de usuário do jogador.' }
+  }
+
+  const lookup = await findProfileByUsername(cleanTarget)
+  if (!lookup.profile) {
+    return {
+      ok: false,
+      error: lookup.error || `Jogador "${cleanTarget}" não encontrado.`,
+    }
+  }
+
+  const toEmail = lookup.profile.email?.trim().toLowerCase() || ''
+  if (!toEmail) {
+    return {
+      ok: false,
+      error: `A conta "${lookup.profile.username}" ainda não sincronizou e-mail na nuvem.`,
+    }
   }
 
   if (fromEmail === toEmail) {
     return { ok: false, error: 'Você não pode enviar pedido para si mesmo.' }
   }
+
+  const cleanSenderName = normalizeUsername(senderUsername) || fromEmail.split('@')[0]
+  const cleanReceiverName = lookup.profile.username
 
   try {
     const { data: existing, error: lookupError } = await supabase
@@ -221,19 +379,22 @@ export async function sendFriendRequest(
 
     if (existing) {
       if (existing.status === 'accepted') {
-        return { ok: false, error: 'Vocês já são amigos.' }
+        return { ok: false, error: `Vocês já são amigos (${cleanReceiverName}).` }
       }
       if (existing.status === 'pending') {
-        return { ok: false, error: 'Já existe um pedido pendente entre vocês.' }
+        return {
+          ok: false,
+          error: `Já existe um pedido pendente com ${cleanReceiverName}.`,
+        }
       }
 
       const { error: reopenError } = await supabase
         .from('friendships')
         .update({
           sender_email: fromEmail,
-          sender_username: senderUsername.trim() || fromEmail.split('@')[0],
+          sender_username: cleanSenderName,
           receiver_email: toEmail,
-          receiver_username: (receiverUsername || toEmail.split('@')[0]).trim(),
+          receiver_username: cleanReceiverName,
           status: 'pending',
         })
         .eq('id', existing.id)
@@ -242,14 +403,14 @@ export async function sendFriendRequest(
         return { ok: false, error: formatAuthError(reopenError) }
       }
 
-      return { ok: true }
+      return { ok: true, targetUsername: cleanReceiverName }
     }
 
     const { error } = await supabase.from('friendships').insert({
       sender_email: fromEmail,
-      sender_username: senderUsername.trim() || fromEmail.split('@')[0],
+      sender_username: cleanSenderName,
       receiver_email: toEmail,
-      receiver_username: (receiverUsername || toEmail.split('@')[0]).trim(),
+      receiver_username: cleanReceiverName,
       status: 'pending',
     })
 
@@ -257,7 +418,7 @@ export async function sendFriendRequest(
       return { ok: false, error: formatAuthError(error) }
     }
 
-    return { ok: true }
+    return { ok: true, targetUsername: cleanReceiverName }
   } catch (err) {
     return { ok: false, error: formatAuthError(err) }
   }

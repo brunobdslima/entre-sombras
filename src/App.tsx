@@ -122,11 +122,12 @@ function App() {
 
   useEffect(() => {
     localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(account))
-
-    if (account.loggedIn) {
-      void syncProfileProgress(account.username, account.level, account.xp)
-    }
   }, [account])
+
+  useEffect(() => {
+    if (!account.loggedIn) return
+    void syncProfileProgress(account.username, account.level, account.xp)
+  }, [account.loggedIn, account.username, account.level, account.xp])
 
   useEffect(() => {
     localStorage.setItem(TROPHIES_STORAGE_KEY, JSON.stringify(characterTrophies))

@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState } from 'react'
 import AccountAuthCard from '../../components/AccountAuthCard'
 import {
   type FriendshipRecord,
+  isUsernameAvailable,
   listFriendshipsForEmail,
   removeFriendship,
   respondFriendRequest,
-  sendFriendRequest,
+  sendFriendRequestByUsername,
   signOutAccount,
   subscribeFriendshipsRealtime,
+  syncProfileProgress,
 } from '../../services/authService'
 
 export interface UserAccountState {
@@ -40,6 +42,7 @@ function Settings({
   const [usernameInput, setUsernameInput] = useState(account.username)
   const [usernameFeedback, setUsernameFeedback] = useState<string | null>(null)
   const [usernameError, setUsernameError] = useState<string | null>(null)
+  const [savingUsername, setSavingUsername] = useState(false)
 
   const [newFriendInput, setNewFriendInput] = useState('')
   const [friendFeedback, setFriendFeedback] = useState<string | null>(null)
@@ -146,12 +149,12 @@ function Settings({
     }
   }, [acceptedFriendships, account, canUseCloudFriends, myEmail, onUpdateAccount])
 
-  function handleSaveUsername(e: React.FormEvent) {
+  async function handleSaveUsername(e: React.FormEvent) {
     e.preventDefault()
     setUsernameFeedback(null)
     setUsernameError(null)
 
-    const trimmed = usernameInput.trim()
+    const trimmed = usernameInput.trim().replace(/^@+/, '')
     if (trimmed.length < 3) {
       setUsernameError('O nome de usuário deve ter pelo menos 3 caracteres.')
       return
@@ -163,19 +166,54 @@ function Settings({
     }
 
     const normalizedCandidate = trimmed.toLowerCase()
-    const isTakenByOther = takenUsernames.some(
+    const isTakenLocally = takenUsernames.some(
       (name) =>
         name.toLowerCase() === normalizedCandidate &&
         name.toLowerCase() !== account.username.toLowerCase(),
     )
 
-    if (isTakenByOther) {
+    if (isTakenLocally) {
       setUsernameError(
         `O nome "${trimmed}" já está sendo usado por outro jogador.`,
       )
       return
     }
 
+    setSavingUsername(true)
+
+    if (canUseCloudFriends) {
+      const check = await isUsernameAvailable(trimmed)
+      if (check.error) {
+        setSavingUsername(false)
+        setUsernameError(check.error)
+        return
+      }
+
+      const sameAsCurrent =
+        normalizedCandidate === account.username.trim().toLowerCase()
+      if (!sameAsCurrent && !check.available) {
+        setSavingUsername(false)
+        setUsernameError(
+          `O nome "${trimmed}" já está sendo usado por outro jogador.`,
+        )
+        return
+      }
+
+      const syncResult = await syncProfileProgress(
+        trimmed,
+        account.level,
+        account.xp,
+      )
+      if (!syncResult.ok) {
+        setSavingUsername(false)
+        setUsernameError(
+          syncResult.error || 'Não foi possível salvar o nome na nuvem.',
+        )
+        return
+      }
+    }
+
+    setSavingUsername(false)
     onUpdateAccount({
       ...account,
       username: trimmed,
@@ -204,7 +242,7 @@ function Settings({
     e.preventDefault()
     setFriendFeedback(null)
 
-    const candidate = newFriendInput.trim()
+    const candidate = newFriendInput.trim().replace(/^@+/, '')
     if (!candidate) return
 
     if (!canUseCloudFriends) {
@@ -231,7 +269,11 @@ function Settings({
     }
 
     setFriendLoading(true)
-    const res = await sendFriendRequest(myEmail, account.username, candidate)
+    const res = await sendFriendRequestByUsername(
+      myEmail,
+      account.username,
+      candidate,
+    )
     setFriendLoading(false)
 
     if (!res.ok) {
@@ -239,8 +281,9 @@ function Settings({
       return
     }
 
+    const resolvedName = res.targetUsername || candidate
     setNewFriendInput('')
-    setFriendFeedback(`Pedido de amizade enviado para ${candidate.toLowerCase()}.`)
+    setFriendFeedback(`Pedido de amizade enviado para ${resolvedName}.`)
     setFriendships(await listFriendshipsForEmail(myEmail))
   }
 
@@ -335,7 +378,7 @@ function Settings({
           </h2>
           <p className="mt-1 text-xs leading-6 text-neutral-400">
             Escolha um nome único (3 a 20 caracteres). Nomes já utilizados por
-            outros jogadores não são permitidos.
+            outros jogadores são bloqueados na nuvem.
           </p>
 
           <form
@@ -347,14 +390,15 @@ function Settings({
               value={usernameInput}
               onChange={(e) => setUsernameInput(e.target.value)}
               maxLength={20}
-              placeholder="Seu nome de usuário"
+              placeholder="Seu nome de usuário (ex.: Magnata)"
               className="flex-1 rounded-xl border border-neutral-700 bg-[#09070a] px-3.5 py-2.5 text-sm text-white outline-none focus:border-red-600"
             />
             <button
               type="submit"
-              className="rounded-xl border border-red-700/85 bg-gradient-to-r from-red-950 via-red-900/90 to-red-950 px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition hover:border-red-500 hover:brightness-110"
+              disabled={savingUsername}
+              className="rounded-xl border border-red-700/85 bg-gradient-to-r from-red-950 via-red-900/90 to-red-950 px-5 py-2.5 text-xs font-bold uppercase tracking-wider text-white transition hover:border-red-500 hover:brightness-110 disabled:opacity-50"
             >
-              Salvar nome
+              {savingUsername ? 'Salvando...' : 'Salvar nome'}
             </button>
           </form>
 
@@ -407,7 +451,7 @@ function Settings({
 
           <p className="mt-1 text-xs text-neutral-400">
             {canUseCloudFriends
-              ? 'Envie pedidos pelo e-mail da conta. Pedidos aceitos ou recusados sincronizam em tempo real.'
+              ? 'Envie pedidos pelo nome de usuário (ex.: Magnata). Pedidos aceitos ou recusados sincronizam em tempo real.'
               : 'Entre na sua conta para enviar e receber pedidos de amizade na nuvem.'}
           </p>
 
@@ -416,12 +460,12 @@ function Settings({
             className="mt-4 flex flex-col gap-2 sm:flex-row"
           >
             <input
-              type={canUseCloudFriends ? 'email' : 'text'}
+              type="text"
               value={newFriendInput}
               onChange={(e) => setNewFriendInput(e.target.value)}
               placeholder={
                 canUseCloudFriends
-                  ? 'E-mail do amigo (ex.: brunobdslima@gmail.com)'
+                  ? 'Nome de usuário do amigo (ex.: Magnata)'
                   : 'Nome de usuário do amigo'
               }
               className="flex-1 rounded-xl border border-neutral-700 bg-[#09070a] px-3.5 py-2.5 text-sm text-white outline-none focus:border-red-600"
@@ -451,8 +495,8 @@ function Settings({
                   className="flex items-center justify-between gap-3 rounded-xl border border-amber-700/60 bg-amber-950/25 px-4 py-3"
                 >
                   <span className="text-xs text-amber-200">
-                    <strong>{alert.receiver_email}</strong> recusou seu pedido de
-                    amizade.
+                    <strong>{alert.receiver_username}</strong> recusou seu pedido
+                    de amizade.
                   </span>
                   <button
                     type="button"
@@ -484,7 +528,7 @@ function Settings({
                       {req.sender_username}
                     </p>
                     <p className="text-xs text-neutral-400">
-                      {req.sender_email}
+                      Pedido de amizade pendente
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -523,7 +567,7 @@ function Settings({
                 >
                   <div>
                     <p className="text-sm font-medium text-neutral-200">
-                      {req.receiver_email}
+                      {req.receiver_username}
                     </p>
                     <p className="text-[11px] text-amber-400/90">
                       Aguardando resposta
@@ -533,7 +577,10 @@ function Settings({
                     type="button"
                     disabled={friendLoading}
                     onClick={() =>
-                      void handleRemoveCloudFriendship(req.id, req.receiver_email)
+                      void handleRemoveCloudFriendship(
+                        req.id,
+                        req.receiver_username,
+                      )
                     }
                     className="rounded-lg border border-neutral-800 px-3 py-1.5 text-xs font-bold uppercase text-neutral-400 hover:border-red-700 hover:text-red-300"
                   >
@@ -557,9 +604,6 @@ function Settings({
                   const displayName = isSender
                     ? item.receiver_username
                     : item.sender_username
-                  const displayEmail = isSender
-                    ? item.receiver_email
-                    : item.sender_email
 
                   return (
                     <div
@@ -570,8 +614,8 @@ function Settings({
                         <p className="text-sm font-semibold text-[#e8dfd0]">
                           {displayName}
                         </p>
-                        <p className="text-xs text-neutral-500">
-                          {displayEmail}
+                        <p className="text-xs text-emerald-400/80">
+                          Amigo na nuvem
                         </p>
                       </div>
                       <button
