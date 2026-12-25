@@ -5,12 +5,14 @@ import {
   DEVELOPER_LEVEL,
   MAX_PLAYER_LEVEL,
   getAccountRole,
+  getExclusiveBio,
   getLevelBadge,
   getXpRequiredForNextLevel,
   isDeveloperAccount,
 } from '../../utils/levelSystem'
 import {
   type CharacterTrophiesMap,
+  EXCLUSIVE_ACCOUNT_TROPHIES,
   MAX_CHARACTER_TROPHIES,
   applyCreatorMaxPrestige,
   getPrestigeBadge,
@@ -38,11 +40,21 @@ function Profile({
 }: ProfileProps) {
   const isDev = isDeveloperAccount(account)
   const accountRole = getAccountRole(account)
+  const exclusiveBio = getExclusiveBio(account)
   const effectiveLevel = isDev ? DEVELOPER_LEVEL : account.level
   const isMaxLevel = effectiveLevel >= MAX_PLAYER_LEVEL
 
-  const rankBadge = getLevelBadge(effectiveLevel, false)
-  const devBadge = isDev ? getLevelBadge(effectiveLevel, true, accountRole ) : null
+  const creatorBadge = isDev ? getLevelBadge(effectiveLevel, true, 'creator') : null
+  const adminBadge = isDev ? getLevelBadge(effectiveLevel, true, 'admin') : null
+  const exclusiveProBadge = isDev
+    ? {
+        label: 'PRO · EXCLUSIVO',
+        icon: '✦',
+        className:
+          'border-fuchsia-400/85 bg-gradient-to-r from-fuchsia-950/90 via-amber-950/80 to-rose-950/90 text-fuchsia-200 shadow-[0_0_18px_rgba(232,121,249,0.35)]',
+      }
+    : null
+  const normalRankBadge = !isDev ? getLevelBadge(effectiveLevel, false) : null
 
   const xpNeededForNext = getXpRequiredForNextLevel(effectiveLevel)
   const xpProgressPercent = isMaxLevel
@@ -108,32 +120,59 @@ function Profile({
             </button>
           </div>
 
-          {/* NOME + SELOS DE NÍVEL E CRIADOR */}
-          <div className="mt-4 flex flex-wrap items-center gap-3">
+          {/* NOME + SELOS EXCLUSIVOS */}
+          <div className="mt-4 flex flex-wrap items-center gap-2.5">
             <h1 className="font-serif text-3xl font-black uppercase tracking-wider text-[#e8dfd0] sm:text-4xl">
               {account.username}
             </h1>
 
-            {devBadge && (
+            {creatorBadge && (
               <span
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-black uppercase tracking-widest ${devBadge.className}`}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-black uppercase tracking-widest ${creatorBadge.className}`}
               >
-                <span>{devBadge.icon}</span>
-                <span>{devBadge.label}</span>
+                <span>{creatorBadge.icon}</span>
+                <span>{creatorBadge.label}</span>
               </span>
             )}
 
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-bold uppercase tracking-wider ${rankBadge.className}`}
-            >
-              <span>{rankBadge.icon}</span>
-              <span>{rankBadge.label}</span>
-            </span>
+            {adminBadge && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-black uppercase tracking-widest ${adminBadge.className}`}
+              >
+                <span>{adminBadge.icon}</span>
+                <span>{adminBadge.label}</span>
+              </span>
+            )}
+
+            {exclusiveProBadge && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-black uppercase tracking-widest ${exclusiveProBadge.className}`}
+              >
+                <span>{exclusiveProBadge.icon}</span>
+                <span>{exclusiveProBadge.label}</span>
+              </span>
+            )}
+
+            {normalRankBadge && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-[11px] font-bold uppercase tracking-wider ${normalRankBadge.className}`}
+              >
+                <span>{normalRankBadge.icon}</span>
+                <span>{normalRankBadge.label}</span>
+              </span>
+            )}
           </div>
 
+          {exclusiveBio && (
+            <p className="mt-3 rounded-xl border border-amber-500/35 bg-gradient-to-r from-neutral-950 via-neutral-900 to-neutral-950 px-4 py-2.5 text-xs font-semibold tracking-wide text-amber-200">
+              ⚫⚪ {exclusiveBio}
+            </p>
+          )}
+
           {account.loggedIn ? (
-            <p className="mt-1.5 text-xs text-emerald-400">
+            <p className="mt-2 text-xs text-emerald-400">
               Conta conectada na nuvem ({account.contactLabel})
+              {isDev ? ` · Cargo: ${accountRole.toUpperCase()}` : ''}
             </p>
           ) : (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-800/60 bg-amber-950/25 p-3.5">
@@ -156,7 +195,7 @@ function Profile({
             <div className="flex items-center justify-between text-xs">
               <span className="font-black uppercase tracking-widest text-amber-400">
                 {isDev
-                  ? 'Nível MAX +1 (51)'
+                  ? `Nível ${effectiveLevel} MAX`
                   : effectiveLevel >= MAX_PLAYER_LEVEL
                     ? `Nível MAX (${MAX_PLAYER_LEVEL})`
                     : `Nível ${effectiveLevel} / ${MAX_PLAYER_LEVEL}`}
@@ -175,7 +214,7 @@ function Profile({
               <div
                 className={`h-full transition-all ${
                   isDev
-                    ? 'bg-gradient-to-r from-amber-500 via-red-600 to-amber-400'
+                    ? 'bg-gradient-to-r from-fuchsia-500 via-amber-400 to-red-500'
                     : 'bg-red-700'
                 }`}
                 style={{ width: `${xpProgressPercent}%` }}
@@ -209,8 +248,8 @@ function Profile({
             Medalhas de Prestígio da Conta
           </h2>
           <p className="mt-1 text-xs text-neutral-400">
-            Suba até o nível 45 com dificuldade progressiva; do 46 ao 50 a meta
-            de XP estabiliza até o topo.
+            Limite padrão do jogo: nível 50 (3.000 troféus por personagem).
+            Contas exclusivas quebram esse teto.
           </p>
 
           <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
@@ -278,7 +317,7 @@ function Profile({
               </h2>
               <p className="mt-1 text-xs text-neutral-400">
                 1.000 = Prestígio I · 2.000 = Prestígio II · 3.000 = Prestígio
-                III (Máximo)
+                III (Máximo do jogo)
               </p>
             </div>
           </div>
@@ -307,7 +346,10 @@ function Profile({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs text-amber-300">
                         🏆 {trophies.toLocaleString('pt-BR')} /{' '}
-                        {MAX_CHARACTER_TROPHIES.toLocaleString('pt-BR')}
+                        {(isDev
+                          ? EXCLUSIVE_ACCOUNT_TROPHIES
+                          : MAX_CHARACTER_TROPHIES
+                        ).toLocaleString('pt-BR')}
                       </span>
 
                       <span

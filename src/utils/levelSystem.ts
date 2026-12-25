@@ -1,7 +1,7 @@
 import type { UserAccountState } from '../Pages/Settings/Settings'
 
-export const MAX_PLAYER_LEVEL = 50
-export const DEVELOPER_LEVEL = 51 // Exibido como MAX +1
+export const MAX_PLAYER_LEVEL = 150
+export const DEVELOPER_LEVEL = 150
 export const DEVELOPER_EMAIL = 'brunobdslima@gmail.com'
 export const ADMIN_EMAIL = '11gamerconta1@gmail.com'
 
@@ -30,10 +30,15 @@ export function isDeveloperAccount(
   return role === 'creator' || role === 'admin'
 }
 
+export function getExclusiveBio(
+  account: Pick<UserAccountState, 'contactLabel' | 'username'>,
+): string | null {
+  if (!isDeveloperAccount(account)) return null
+  return 'Fiel torcedor do Corinthians pra vida toda — Vai, Corinthians!'
+}
+
 /**
  * XP necessário para sair do `level` atual e ir para `level + 1`.
- * - Níveis 1..45: dificuldade crescente (+45 XP a cada nível).
- * - Níveis 46..49: valor fixo igual ao patamar do nível 45 (2080 XP).
  */
 export function getXpRequiredForNextLevel(level: number): number {
   const safeLevel = Math.max(1, Math.floor(level))
@@ -41,7 +46,7 @@ export function getXpRequiredForNextLevel(level: number): number {
   if (safeLevel <= 45) {
     return 100 + (safeLevel - 1) * 45
   }
-  return 100 + (45 - 1) * 45 // 2080 XP fixo do 46 ao 50
+  return 100 + (45 - 1) * 45
 }
 
 /**
@@ -91,13 +96,23 @@ export function getLevelBadge(
     }
   }
 
-  if (isDev || role === 'creator') {
+  if (role === 'creator') {
     return {
       label: 'Creator · Dev',
       tier: 'criador',
       icon: '👑',
       className:
         'border-amber-400/80 bg-gradient-to-r from-amber-950/80 via-red-950/80 to-amber-950/80 text-amber-300 shadow-[0_0_15px_rgba(251,191,36,0.25)]',
+    }
+  }
+
+  if (isDev) {
+    return {
+      label: 'PRO · EXCLUSIVO',
+      tier: 'pro',
+      icon: '✦',
+      className:
+        'border-fuchsia-400/85 bg-gradient-to-r from-fuchsia-950/90 via-amber-950/80 to-rose-950/90 text-fuchsia-200 shadow-[0_0_18px_rgba(232,121,249,0.35)]',
     }
   }
 

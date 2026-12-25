@@ -3,6 +3,7 @@ import type { UserAccountState } from '../Pages/Settings/Settings'
 import { isDeveloperAccount } from './levelSystem'
 
 export const MAX_CHARACTER_TROPHIES = 3000
+export const EXCLUSIVE_ACCOUNT_TROPHIES = 5000
 
 export type PrestigeRank = 0 | 1 | 2 | 3
 
@@ -19,7 +20,7 @@ export interface PrestigeBadgeInfo {
 
 export function getPrestigeRank(trophies: number): PrestigeRank {
   const safe = Math.max(0, Math.floor(trophies))
-  if (safe >= 3000) return 3
+  if (safe >= MAX_CHARACTER_TROPHIES) return 3
   if (safe >= 2000) return 2
   if (safe >= 1000) return 1
   return 0
@@ -46,9 +47,8 @@ export function getPrestigeBadge(trophies: number): PrestigeBadgeInfo {
       label: 'Prestígio II',
       shortLabel: 'Prestígio II',
       icon: '⚡',
-      className:
-        'border-purple-400/75 bg-purple-950/60 text-purple-200',
-      nextThreshold: 3000,
+      className: 'border-purple-400/75 bg-purple-950/60 text-purple-200',
+      nextThreshold: MAX_CHARACTER_TROPHIES,
     }
   }
 
@@ -58,8 +58,7 @@ export function getPrestigeBadge(trophies: number): PrestigeBadgeInfo {
       label: 'Prestígio I',
       shortLabel: 'Prestígio I',
       icon: '✦',
-      className:
-        'border-red-500/75 bg-red-950/60 text-red-200',
+      className: 'border-red-500/75 bg-red-950/60 text-red-200',
       nextThreshold: 2000,
     }
   }
@@ -69,8 +68,7 @@ export function getPrestigeBadge(trophies: number): PrestigeBadgeInfo {
     label: 'Sem Prestígio',
     shortLabel: 'Em progresso',
     icon: '◈',
-    className:
-      'border-neutral-700 bg-neutral-900/80 text-neutral-400',
+    className: 'border-neutral-700 bg-neutral-900/80 text-neutral-400',
     nextThreshold: 1000,
   }
 }
@@ -79,14 +77,18 @@ export function applyCreatorMaxPrestige(
   trophiesMap: CharacterTrophiesMap,
   account: Pick<UserAccountState, 'contactLabel' | 'username'>,
 ): CharacterTrophiesMap {
+  const isExclusive = isDeveloperAccount(account)
   const next: CharacterTrophiesMap = {}
 
   for (const char of characters) {
     const current = Number(trophiesMap[char.id] ?? 0)
+    if (isExclusive) {
+      next[char.id] = EXCLUSIVE_ACCOUNT_TROPHIES
+      continue
+    }
+
     const clamped = Math.min(MAX_CHARACTER_TROPHIES, Math.max(0, current))
-    next[char.id] = isDeveloperAccount(account)
-      ? MAX_CHARACTER_TROPHIES
-      : clamped
+    next[char.id] = clamped
   }
 
   return next
@@ -101,7 +103,7 @@ export function addTrophiesToCharacter(
   if (isCreator) {
     return {
       ...trophiesMap,
-      [characterId]: MAX_CHARACTER_TROPHIES,
+      [characterId]: EXCLUSIVE_ACCOUNT_TROPHIES,
     }
   }
 
